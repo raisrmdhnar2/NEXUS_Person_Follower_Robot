@@ -1,93 +1,153 @@
 #include "main.h"
 
-void ToFSensorRead() {
-  if (vl53.dataReady()) {
-    uint16_t distance;
-    distance = vl53.distance();
-    Serial.println(distance);
-    if (distance == -1) {
-      // something went wrong!
-      Serial.print(F("Couldn't get distance: "));
-      Serial.println(vl53.vl_status);
-      state = false;
-      return;
-    }
-    else {
-      if(distance < Y_MIN_LIMIT) Forward_PID.now_value = 0;
-      else Forward_PID.now_value = distance;
-      Forward = PIDController(&Forward_PID);
-      state = true;
-    }
-    // data is read out, time for another reading!
-    vl53.clearInterrupt();
-  }
+// =============================================================================
+// INISIALISASI & PEMBACAAN SENSOR ULTRASONIK HC-SR04 / HC-SR04P
+// Pinout PCB Fisik: TRIG = GPIO 11 (XSHUT), ECHO = GPIO 10 (IRQ)
+// =============================================================================
+
+static float us_samples[3] = {100.0f, 100.0f, 100.0f};
+static uint8_t us_sample_idx = 0;
+static unsigned long last_us_read_ms = 0;
+static uint16_t us_timeout_count = 0;
+
+static float medianOfThree(float a, float b, float c) {
+    if ((a >= b && a <= c) || (a <= b && a >= c)) return a;
+    if ((b >= a && b <= c) || (b <= a && b >= c)) return b;
+    return c;
 }
 
-void SerialRead(char* SerialInput) {
-    uint8_t bytesRead = Serial.readBytesUntil('\n', SerialInput, 10);
-    while(Serial.available() > 0) Serial.read();
-
-    SerialInput[bytesRead] = '\0';
-
-    uint8_t startpointer = 0;
-    if(SerialInput[0] == 'X') {
-      startpointer++;
-      state = false;
-    }
-    else if(SerialInput[0] == 't') testscanner(SerialInput);
-    else {
-      state = true;
-    }
-    Rotation_PID.now_value = 0;
-    int8_t multiplier = 1;
-    bool decimalPointEncountered = false;
-    int16_t decimalPlaces = 1;
-    for(uint8_t chartoint = startpointer;;chartoint++) {
-      if(SerialInput[chartoint] == '.') {
-        decimalPointEncountered = true;
-        continue;
-      }
-      if(SerialInput[chartoint] == '-') {
-        multiplier *= -1;
-        continue;
-      }
-      else if(SerialInput[chartoint] == '\0' || 
-        SerialInput[chartoint] == '\r' || 
-        SerialInput[chartoint] == '\n' || 
-        SerialInput[chartoint] == ' ') {
-        break; 
-      }
-      if(decimalPointEncountered) {
-        decimalPlaces *= 10;
-      }
-      Rotation_PID.now_value *= 10;
-      Rotation_PID.now_value += (int)(SerialInput[chartoint] - '0');
-    }
-    Rotation_PID.now_value *= multiplier;
-    Rotation_PID.now_value /= decimalPlaces;
-    if(Rotation_PID.now_value < X_MIN_LIMIT && Rotation_PID.now_value > -X_MIN_LIMIT) Rotation_PID.now_value = 0;
-    Rotate = PIDController(&Rotation_PID);
+void UltrasonicInit() {
+    pinMode(TRIG_PIN, OUTPUT);
+    pinMode(ECHO_PIN, INPUT_PULLDOWN); // Pull-down agar kabel Echo putus tidak floating
+    digitalWrite(TRIG_PIN, LOW);
+    last_us_read_ms = millis();
+    us_timeout_count = 0;
+    us_sensor_fault = false;
+    Serial.printf("[Ultrasonic] ✅ HC-SR04 Siap (TRIG: GPIO %d, ECHO: GPIO %d).\n", TRIG_PIN, ECHO_PIN);
 }
 
-float PIDController(PIDDefaultdata* n) {
-  unsigned long now_time = millis();
-  unsigned int delta_time = now_time - n->past_time;
-  float error = n->setpoin - n->now_value;
-  float proportional, integral, derivative;
+bool UltrasonicRead(float &distance_cm) {
+    unsigned long now = millis();
+    if (now - last_us_read_ms < US_READ_INTERVAL_MS) {
+        return false; // Tunggu interval 60 ms agar echo tidak saling bertabrakan
+    }
+    last_us_read_ms = now;
 
-  n->past_time = now_time;
+    // 1. Kirim pulsa trigger 10 mikrodetik
+    digitalWrite(TRIG_PIN, LOW);
+    delayMicroseconds(2);
+    digitalWrite(TRIG_PIN, HIGH);
+    delayMicroseconds(10);
+    digitalWrite(TRIG_PIN, LOW);
 
-  proportional = error * n->Kp;
+    // 2. Baca durasi echo (timeout 25.000 us ~ 4.2 meter)
+    long durasi = pulseIn(ECHO_PIN, HIGH, 25000);
 
-  n->integral_value += error;
-  if(n->integral_value > n->integral_max_value) n->integral_value = n->integral_max_value;
-  else if(n->integral_value < -n->integral_max_value) n->integral_value = -n->integral_max_value;
-  
-  integral = n->integral_value * n->Ki;
+    // Deteksi kabel Echo putus / sensor mati (timeout berturut-turut)
+    if (durasi == 0) {
+        if (us_timeout_count < US_DISCONNECT_TIMEOUT_COUNT) {
+            us_timeout_count++;
+        }
+        if (us_timeout_count >= US_DISCONNECT_TIMEOUT_COUNT) {
+            us_sensor_fault = true;
+        }
+    } else {
+        us_timeout_count = 0;
+        us_sensor_fault = false;
+    }
 
-  derivative = ((error - n->past_value) / delta_time) * n->Kd;
+    // Jika timeout (0), tidak ada halangan di depan -> anggap jauh (999 cm)
+    float raw_cm = (durasi == 0) ? 999.0f : ((durasi * 0.0343f) / 2.0f);
 
-  // Serial.printf("%d %f %f %f \n", delta_time, proportional, integral, derivative);
+    // 3. Filter median 3 sampel untuk meredam lonjakan noise sesaat
+    us_samples[us_sample_idx] = raw_cm;
+    us_sample_idx = (us_sample_idx + 1) % 3;
 
-  return (proportional + integral + derivative);
+    distance_cm = medianOfThree(us_samples[0], us_samples[1], us_samples[2]);
+    return true;
+}
+
+// =============================================================================
+// PARSING SERIAL UART KOMUNIKASI RASPBERRY PI
+// =============================================================================
+static char rx_buffer[32];
+static uint8_t rx_idx = 0;
+
+void SerialInputHandler() {
+    while (Serial.available() > 0) {
+        char c = (char)Serial.read();
+
+        if (c == '\n' || c == '\r') {
+            if (rx_idx > 0) {
+                rx_buffer[rx_idx] = '\0';
+
+                // Parsing Protokol NEXUS:
+                // 1. Jika menerima 'X' -> Robot Standby / Deaktivasi
+                if (rx_buffer[0] == 'X' || rx_buffer[0] == 'x') {
+                    is_target_active = false;
+                    target_dx = 0.0f;
+                }
+                // 2. Jika menerima nilai float dx (contoh: "+0.15", "-0.20", "0.00")
+                else {
+                    float parsed_dx = atof(rx_buffer);
+                    target_dx = constrain(parsed_dx, -1.0f, 1.0f);
+                    is_target_active = true;
+                }
+
+                last_serial_rx_ms = millis();
+                rx_idx = 0;
+            }
+        } else {
+            if (rx_idx < sizeof(rx_buffer) - 1) {
+                rx_buffer[rx_idx++] = c;
+            } else {
+                rx_idx = 0; // Reset jika buffer overflow
+            }
+        }
+    }
+}
+
+// =============================================================================
+// SISTEM KONTROL PID DUAL-LOOP
+// =============================================================================
+void PIDInitialize() {
+    // 1. PID Maju / Jarak (Forward PID)
+    Forward_PID.Kp = 3.5f;
+    Forward_PID.Ki = 0.02f;
+    Forward_PID.Kd = 0.8f;
+    Forward_PID.setpoint = DIST_SETPOINT_CM; // 100 cm
+    Forward_PID.current_val = DIST_SETPOINT_CM;
+    Forward_PID.last_error = 0.0f;
+    Forward_PID.integral = 0.0f;
+    Forward_PID.integral_max = 200.0f;
+    Forward_PID.last_time = millis();
+
+    // 2. PID Rotasi / Belok Kamera (Rotation PID)
+    Rotation_PID.Kp = 420.0f;
+    Rotation_PID.Ki = 0.0f;
+    Rotation_PID.Kd = 35.0f;
+    Rotation_PID.setpoint = 0.0f; // Target dx = 0.0 (Tengah frame)
+    Rotation_PID.current_val = 0.0f;
+    Rotation_PID.last_error = 0.0f;
+    Rotation_PID.integral = 0.0f;
+    Rotation_PID.integral_max = 150.0f;
+    Rotation_PID.last_time = millis();
+}
+
+float ComputePID(PIDDefaultdata *pid, float error, float dt_sec) {
+    if (dt_sec <= 0.0f || dt_sec > 1.0f) dt_sec = 0.02f; // Fallback 20ms
+
+    // Proportional term
+    float p_term = pid->Kp * error;
+
+    // Integral term dengan Anti-Windup clamp
+    pid->integral += (error * dt_sec);
+    pid->integral = constrain(pid->integral, -pid->integral_max, pid->integral_max);
+    float i_term = pid->Ki * pid->integral;
+
+    // Derivative term
+    float d_term = pid->Kd * ((error - pid->last_error) / dt_sec);
+    pid->last_error = error;
+
+    return (p_term + i_term + d_term);
 }

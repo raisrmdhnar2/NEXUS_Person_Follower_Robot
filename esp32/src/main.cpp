@@ -1,135 +1,205 @@
 #include "main.h"
 
-Adafruit_VL53L1X vl53 = Adafruit_VL53L1X(XSHUT_PIN, IRQ_PIN);
+// Inisialisasi Device Object
 Adafruit_NeoPixel pixels(NUMPIXELS, WS2812PIN, NEO_GRB + NEO_KHZ800);
-struct PIDDefaultdata Forward_PID ;
-struct PIDDefaultdata Rotation_PID;
 
-SemaphoreHandle_t SerialMutex;
-SemaphoreHandle_t VariableMutex;
+// Global Control State
+RobotState current_state = STATE_INIT;
+DistanceZone current_dist_zone = ZONE_JALAN;
+bool is_target_active = false;
+float target_dx = 0.0f;
+float target_dist_cm = DIST_SETPOINT_CM; // Default awal 100 cm
+bool us_sensor_fault = false;
+unsigned long last_serial_rx_ms = 0;
 
-bool state = false;
-float Forward = 0, Rotate = 0;
-unsigned long lastSerialRead = 0;
+// PID Objects
+PIDDefaultdata Forward_PID;
+PIDDefaultdata Rotation_PID;
 
-void PIDInitialize() {
-  Forward_PID.Kp = 10;
-  Forward_PID.Ki = 1;
-  Forward_PID.Kd = 1;
-  Forward_PID.past_value = 0;
-  Forward_PID.now_value = 0;
-  Forward_PID.past_time = 0;
-  Forward_PID.integral_value = 1;
-  Forward_PID.setpoin = 500;
-  Forward_PID.integral_max_value = 1000;
+// Loop Timing & Diagnostics
+static unsigned long last_loop_time_ms = 0;
+static unsigned long last_telemetry_ms = 0;
 
-  Rotation_PID.Kp = 300;
-  Rotation_PID.Ki = 0;
-  Rotation_PID.Kd = 0;
-  Rotation_PID.past_value = 0;
-  Rotation_PID.now_value = 0;
-  Rotation_PID.past_time = 0;
-  Rotation_PID.integral_value = 1;
-  Rotation_PID.setpoin = 0;
-  Rotation_PID.integral_max_value = 1000;
+// Evaluasi FSM Histeresis Jarak 1-Arah: JALAN -> STOP -> SIAGA -> JALAN
+static void updateDistanceZoneFSM(float jarak_cm) {
+    switch (current_dist_zone) {
+        case ZONE_JALAN:
+            // Dari JALAN hanya boleh turun ke STOP (TIDAK BOLEH masuk SIAGA saat mendekat)
+            if (jarak_cm <= DIST_STOP_CM) {
+                current_dist_zone = ZONE_STOP;
+            }
+            break;
+
+        case ZONE_STOP:
+            // Dari STOP, jika menjauh ke 50 - 65 cm baru boleh masuk SIAGA
+            if (jarak_cm > DIST_JALAN_CM) {
+                current_dist_zone = ZONE_JALAN;
+            } else if (jarak_cm > DIST_STOP_CM && jarak_cm <= DIST_JALAN_CM) {
+                current_dist_zone = ZONE_SIAGA;
+            }
+            break;
+
+        case ZONE_SIAGA:
+            // Dari SIAGA: jika mendekat <= 50 cm -> STOP, jika menjauh > 65 cm -> JALAN
+            if (jarak_cm <= DIST_STOP_CM) {
+                current_dist_zone = ZONE_STOP;
+            } else if (jarak_cm > DIST_JALAN_CM) {
+                current_dist_zone = ZONE_JALAN;
+            }
+            break;
+    }
 }
 
 void setup() {
-  Serial.begin(115200);
-  // if(Wire.begin(SDAPIN, SCLPIN)) Serial.println("I2C Connected");
-  // else{
-  //   Serial.println("I2C Doesn't connect");
-  // }
+    Serial.begin(115200);
+    delay(200);
 
-  SerialMutex = xSemaphoreCreateMutex();
-  VariableMutex = xSemaphoreCreateMutex();
-  pinMode(LEFTMOTORPWMPIN, OUTPUT);
-  pinMode(RIGHTMOTORPWMPIN, OUTPUT);
-  pinMode(RIGHTMOTORRELAYPIN, OUTPUT);
-  pinMode(LEFTMOTORRELAYPIN, OUTPUT);
+    Serial.println("\n=======================================================");
+    Serial.println("  NEXUS PERSON FOLLOWER - ESP32 FIRMWARE v2.1 (HC-SR04)");
+    Serial.println("=======================================================");
 
-  ledcSetup(LEFT_MOTOR_CHAN, PWM_FREQ, PWM_RES);
-  ledcSetup(RIGHT_MOTOR_CHAN, PWM_FREQ, PWM_RES);
+    // Inisialisasi LED RGB Indikator
+    pixels.begin();
+    pixels.clear();
+    setStatusLED(255, 100, 0); // Orange saat inisialisasi boot
+    pixels.show();
 
-  ledcAttachPin(LEFTMOTORPWMPIN, LEFT_MOTOR_CHAN);
-  ledcAttachPin(RIGHTMOTORPWMPIN, RIGHT_MOTOR_CHAN);
-  Initializing();
+    // Inisialisasi Hardware Motor (GPIO 1, 4, 5, 6)
+    MotorInit();
+
+    // Inisialisasi Sensor Ultrasonik HC-SR04 (GPIO 11 TRIG, GPIO 10 ECHO)
+    UltrasonicInit();
+
+    // Inisialisasi Kontroler PID Dual-Loop
+    PIDInitialize();
+
+    last_serial_rx_ms = millis();
+    last_loop_time_ms = millis();
+    current_state = STATE_STANDBY;
+    current_dist_zone = ZONE_JALAN;
+
+    Serial.println("[ESP32] Inisialisasi selesai. Siap menerima data Serial dari Raspberry Pi.");
 }
 
 void loop() {
-  char SerialInput[10] = "";
-  if(xSemaphoreTake(VariableMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
-    
-    // ToFSensorRead();
-    Forward = 0;
-  
-    if(xSemaphoreTake(SerialMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
-      if(Serial.available() > 0) {
-        SerialRead(SerialInput);
-        lastSerialRead = millis();
-      }
-      xSemaphoreGive(SerialMutex);
+    unsigned long now_ms = millis();
+    float dt_sec = (now_ms - last_loop_time_ms) / 1000.0f;
+    if (dt_sec <= 0.001f) return; // Rate limiter
+    last_loop_time_ms = now_ms;
+
+    // -------------------------------------------------------------------------
+    // 1. Baca Komunikasi Serial UART dari Raspberry Pi
+    // -------------------------------------------------------------------------
+    SerialInputHandler();
+
+    // -------------------------------------------------------------------------
+    // 2. Baca Sensor Ultrasonik HC-SR04 & Evaluasi FSM Histeresis Jarak
+    // -------------------------------------------------------------------------
+    float measured_dist = 0.0f;
+    if (UltrasonicRead(measured_dist)) {
+        target_dist_cm = measured_dist;
+        updateDistanceZoneFSM(target_dist_cm);
     }
-  
-      // if(millis() - lastSerialRead > 500) {
-      //   state = false;
-      // }
-    xSemaphoreGive(VariableMutex);
-  }
-}
 
-void Initializing() {
-  pixels.begin();
+    // -------------------------------------------------------------------------
+    // 3. Evaluasi State Machine (FSM) Utama
+    // -------------------------------------------------------------------------
+    bool serial_timed_out = (now_ms - last_serial_rx_ms) > SERIAL_TIMEOUT_MS;
 
-  pixels.clear();
+    if (serial_timed_out) {
+        // Failsafe: Kabel USB terlepas atau Raspberry Pi hang -> Soft Stop
+        current_state = STATE_LOST_SIGNAL;
+    }
+    else if (!is_target_active) {
+        // Raspberry Pi mengirim 'X' (Robot Standby / Off / Greeting) -> Soft Stop
+        current_state = STATE_STANDBY;
+    }
+    else if (us_sensor_fault) {
+        // Failsafe: Kabel Echo putus / sensor mati (>1.5s tanpa pantulan saat aktif) -> Soft Stop
+        current_state = STATE_ERROR;
+    }
+    else if (current_dist_zone == ZONE_STOP) {
+        // Jarak <= 50 cm -> STOP (Berhenti Bertahap)
+        current_state = STATE_EMERGENCY_BRAKE;
+    }
+    else if (current_dist_zone == ZONE_SIAGA) {
+        // Jarak 50 - 65 cm (setelah STOP) -> SIAGA (Tetap diam hingga > 65 cm)
+        current_state = STATE_SIAGA;
+    }
+    else {
+        // Jarak aman (ZONE_JALAN) -> Ikuti orientasi kamera
+        current_state = STATE_FOLLOWING;
+    }
 
-  for(uint8_t n = 0; n < 254; n++) {
-    pixels.setPixelColor(0, pixels.Color(n, 0, 0));
-    pixels.show();
-    delay(2);
-  }
-  for(uint8_t n = 255; n > 0; n--) {
-    pixels.setPixelColor(0, pixels.Color(n, 0, 0));
-    pixels.show();
-    delay(2);
-  }
-  for(uint8_t n = 0; n < 254; n++) {
-    pixels.setPixelColor(0, pixels.Color(0, n, 0));
-    pixels.show();
-    delay(2);
-  }
-  for(uint8_t n = 255; n > 0; n--) {
-    pixels.setPixelColor(0, pixels.Color(0, n, 0));
-    pixels.show();
-    delay(2);
-  }
-  for(uint8_t n = 0; n < 254; n++) {
-    pixels.setPixelColor(0, pixels.Color(0, 0, n));
-    pixels.show();
-    delay(2);
-  }
-  for(uint8_t n = 255; n > 0; n--) {
-    pixels.setPixelColor(0, pixels.Color(0, 0, n));
-    pixels.show();
-    delay(2);
-  }
-  pixels.clear();
+    // -------------------------------------------------------------------------
+    // 4. Eksekusi Kontrol Motor dengan Soft Start & Soft Stop (Ramping)
+    // -------------------------------------------------------------------------
+    int target_left_pwm = 0;
+    int target_right_pwm = 0;
 
-  xTaskCreatePinnedToCore(MotorDriver, "MotorDriver", 2048, NULL, 1, NULL, 0);
+    if (current_state == STATE_FOLLOWING) {
+        // KONDISI 1: -0.15 <= dx <= 0.15 -> Maju Lurus dengan Kecepatan Seimbang
+        if (target_dx >= -X_MIN_LIMIT && target_dx <= X_MIN_LIMIT) {
+            Rotation_PID.integral = 0.0f; // Reset akumulasi integral saat di tengah
+            target_left_pwm = PWM_CRUISE;
+            target_right_pwm = PWM_CRUISE;
+        }
+        // KONDISI 2: dx > 0.15 -> Belok (Dibalik sesuai sudut pandang kamera terbalik)
+        else if (target_dx > X_MIN_LIMIT) {
+            float rot_correction = ComputePID(&Rotation_PID, target_dx, dt_sec);
+            int rot_pwm = constrain((int)(PWM_MIN_TURN + rot_correction), PWM_MIN_TURN, PWM_MAX_VAL);
 
-  // if (! vl53.begin(0x29, &Wire)) {
-  //   Serial.print(F("Error on init of VL sensor: "));
-  //   Serial.println(vl53.vl_status);
-  //   while(1) delay(10);
-  // }
-  // if (! vl53.startRanging()) {
-  //   Serial.print(F("Couldn't start ranging: "));
-  //   Serial.println(vl53.vl_status);
-  //   while(1) delay(10);
-  // }
-  // vl53.setTimingBudget(50);
-  // Serial.print(F("Timing budget (ms): "));
-  // Serial.println(vl53.getTimingBudget());
+            target_left_pwm = -rot_pwm;  // Kiri Mundur
+            target_right_pwm = +rot_pwm; // Kanan Maju
+        }
+        // KONDISI 3: dx < -0.15 -> Belok (Dibalik sesuai sudut pandang kamera terbalik)
+        else {
+            float rot_correction = ComputePID(&Rotation_PID, abs(target_dx), dt_sec);
+            int rot_pwm = constrain((int)(PWM_MIN_TURN + rot_correction), PWM_MIN_TURN, PWM_MAX_VAL);
 
-  PIDInitialize();
+            target_left_pwm = +rot_pwm;  // Kiri Maju
+            target_right_pwm = -rot_pwm; // Kanan Mundur
+        }
+    }
+    else {
+        // Pada STANDBY, SIAGA, EMERGENCY_BRAKE, atau LOST_SIGNAL: target = 0 (Soft Stop)
+        Rotation_PID.integral = 0.0f;
+        target_left_pwm = 0;
+        target_right_pwm = 0;
+    }
+
+    // Terapkan perubahan kecepatan secara bertahap (Soft Start & Soft Stop)
+    updateMotorRamp(target_left_pwm, target_right_pwm);
+
+    // -------------------------------------------------------------------------
+    // 5. Perbarui Warna LED WS2812 Berdasarkan State
+    // -------------------------------------------------------------------------
+    updateLEDByState();
+
+    // -------------------------------------------------------------------------
+    // 6. Telemetri Diagnostik Serial (Tiap 150 ms)
+    // -------------------------------------------------------------------------
+    if (now_ms - last_telemetry_ms >= 150) {
+        last_telemetry_ms = now_ms;
+        const char *state_names[] = {
+            "INIT", "STANDBY", "FOLLOWING", "SIAGA", "STOP", "LOST_SIG", "ERROR"
+        };
+        const char *zone_names[] = {"JALAN", "STOP", "SIAGA"};
+        const char *action_str = state_names[current_state];
+        if (current_state == STATE_FOLLOWING) {
+            if (target_dx > X_MIN_LIMIT) action_str = "TURN_RIGHT";
+            else if (target_dx < -X_MIN_LIMIT) action_str = "TURN_LEFT";
+            else action_str = "FORWARD";
+        }
+        Serial.printf("[ESP32] State: %-9s | Zone: %-5s | Action: %-10s | US: %5.1f cm | dx: %+5.2f | Target: %s\n",
+            state_names[current_state],
+            zone_names[current_dist_zone],
+            action_str,
+            target_dist_cm,
+            target_dx,
+            is_target_active ? "ON " : "OFF"
+        );
+    }
+
+    delay(5); // Yield untuk background housekeeping FreeRTOS
 }

@@ -1,0 +1,40 @@
+BAB V
+PENUTUP
+
+5.1. Kesimpulan
+Berdasarkan seluruh tahapan perancangan, implementasi, integrasi, dan evaluasi pengujian pada proyek Praktik Kerja Lapangan (PKL) mengenai "Rancang Bangun Robot Penyambut Tamu DTI" (NEXUS Person Follower Robot) di Direktorat Teknologi Informasi (DTI) Universitas Brawijaya, dapat disimpulkan beberapa hal sebagai berikut:
+
+1. Keberhasilan Rancang Bangun Arsitektur Dua Tingkat (Two-Tier Embedded System)
+   Telah berhasil dibangun sistem mobile robot pengikut manusia berbasis roda diferensial (differential drive) dengan pembagian beban kerja komputasi dua tingkat yang terpisah secara tegas. Komputasi tingkat tinggi (High-Level Controller) menggunakan Single Board Computer Raspberry Pi 5 untuk pemrosesan visi komputer dan kecerdasan buatan, sedangkan komputasi tingkat rendah (Low-Level Controller) menggunakan mikrokontroler dual-core ESP32 berbasis sistem operasi waktu nyata FreeRTOS untuk kendali motorik deterministik. Komunikasi serial UART dengan baudrate 115200 bps berkecepatan sampling 25 Hz menggunakan paket format kontinu "[cmd],[dx]
+" terbukti stabil dalam mentransmisikan data koordinat tanpa kendala buffer overflow atau latency jitter.
+
+2. Efektivitas Pipa Visi Komputer dan Pelacakan Target (Decoupled Vision Pipeline)
+   Penggunaan model deep learning YOLOv8n yang dioptimasi dan dikuantisasi ke dalam format NCNN 320x320 pada Raspberry Pi 5 berhasil memangkas latensi inferensi dari 14.000 ms menjadi di bawah 100 ms. Penggabungan IoU-based Tracker untuk persistensi identitas (Track ID) dengan pelacak visual cepat (Fast Visual Tracker KCF berlatensi 2–4 ms/frame) memungkinkan robot mengunci dan mempertahankan target manusia secara mulus pada kecepatan 25–30 FPS, serta mengantisipasi kondisi oklusi parsial saat target bermanuver.
+
+3. Keandalan Antarmuka Interaksi dan Autentikasi Pengunjung (HRI & Gesture)
+   Sistem interaksi nirkontak (touchless interaction) berhasil diwujudkan dengan memanfaatkan estimasi pose tangan MediaPipe Hands (21 titik 3D hand landmarks) yang diperkuat dengan algoritma OpenCV convexity defects untuk mendeteksi gestur tangan (victory sign) sebagai sandi aktivasi dan penguncian target (NEXUS ON/OFF). Umpan balik interaktif berupa antarmuka grafis wajah robot (Expressive Face UI) dengan mode adaptif dan modul dialog suara berbasis server PipeWire berhasil memberikan pengalaman interaksi yang informatif dan ramah bagi pengunjung di lobi DTI UB.
+
+4. Kestabilan Sistem Kendali Kinematika Diferensial dan Motorik
+   Pengendalian pergerakan roda berbasis kinematika diferensial yang diatur melalui algoritma kendali kecepatan lingkar tertutup Proportional-Integral-Derivative (PID) inkremental pada Core 1 ESP32 berhasil memberikan respon pergerakan yang presisi. Integrasi teknik kompensasi deadband pada motor DC planetary gear PG36 dan driver BTS7960 (43A) terbukti efektif menghilangkan hambatan gesekan awal (stiction), sehingga respon belok robot menjadi proporsional, halus, dan tidak kaku/patah-patah.
+
+5. Keandalan Sistem Keselamatan dan Pengereman Darurat
+   Penerapan sensor jarak ultrasonik HC-SR04 pada posisi sentral bemper depan yang dikombinasikan dengan logika keselamatan berbasis histeresis (jarak rem <= 50 cm, lepas rem >= 65 cm) dan timeout kehilangan target (3.0 detik) terbukti andal. Sistem mampu melakukan penghentian darurat (hard-stop) secara deterministik tanpa osilasi (chattering) saat mendeteksi rintangan mendadak, menjamin aspek keselamatan operasional saat robot berinteraksi langsung di tengah pengunjung.
+
+
+5.2. Saran
+Berdasarkan hasil analisis dan evaluasi selama pelaksanaan proyek PKL, berikut beberapa saran teknis yang dapat diterapkan untuk pengembangan sistem robot NEXUS di masa mendatang:
+
+1. Penambahan Sensor LiDAR dan Integrasi Navigasi Otonom (SLAM)
+   Disarankan untuk melengkapi robot dengan sensor LiDAR 2D/3D dan mengintegrasikan kerangka kerja robotika modern seperti ROS 2 (Robot Operating System) dengan modul Nav2. Hal ini akan memungkinkan robot melakukan pemetaan lingkungan (mapping), lokalisasi mandiri (SLAM), serta perencanaan jalur (path planning) untuk menghindari rintangan statis dan dinamis secara otomatis di koridor gedung DTI UB.
+
+2. Pengembangan Fitur Person Re-Identification (Re-ID) dan Face Recognition
+   Guna meningkatkan ketahanan pelacakan saat target pengunjung terhalang total (total occlusion) atau melintasi kerumunan orang banyak, disarankan untuk mengintegrasikan model deep learning Person Re-Identification (Re-ID) atau pengenalan wajah (face recognition). Dengan metode ini, robot mampu mengingat profil fitur visual target secara persisten dan tidak kehilangan target saat terjadi persilangan lintasan orang lain.
+
+3. Interaksi Percakapan Suara Dua Arah Berbasis AI (Conversational AI / LLM)
+   Sistem audio yang saat ini hanya berupa pemutaran dialog rekaman terprogram (pre-recorded audio) disarankan untuk ditingkatkan menjadi komunikasi verbal dua arah. Hal ini dapat dicapai dengan mengintegrasikan modul Automatic Speech Recognition (ASR), Text-to-Speech (TTS), serta pemrosesan bahasa alami (NLP atau Small Language Model lokal) agar robot dapat menjawab pertanyaan pengunjung seputar informasi dan layanan di DTI Universitas Brawijaya secara luwes.
+
+4. Implementasi Manajemen Daya Cerdas dan Pengisian Daya Otomatis (Auto-Docking)
+   Disarankan untuk melengkapi sistem kelistrikan dengan Battery Management System (BMS) cerdas yang memiliki jalur komunikasi telemetri (misalnya I2C/SMBus) ke ESP32 guna memantau persentase daya baterai secara real-time. Selain itu, perancangan stasiun pengisian mandiri (docking station) berbasis panduan inframerah/AprilTag akan memungkinkan robot kembali mengisi daya secara otomatis saat baterai berada di ambang batas minimum.
+
+5. Penyempurnaan Konstruksi Mekanik dan Ergonomi Bodi
+   Disarankan untuk melakukan perancangan ulang casing luar bodi robot menggunakan bahan yang lebih kokoh, tahan benturan, dan ringan (seperti komposit fiberglass atau akrilik presisi potong laser). Penataan kembali tata letak komponen di kompartemen bawah juga diperlukan guna menurunkan titik pusat massa (center of gravity), sehingga robot lebih stabil dan minim getaran kamera saat bermanuver pada kecepatan tinggi.

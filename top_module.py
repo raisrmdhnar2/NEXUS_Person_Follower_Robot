@@ -173,7 +173,11 @@ def draw_top_module_hud(
     latency_ms: float,
     fps: float,
     is_flipped: bool,
-    cooldown_remaining: float = 0.0
+    cooldown_remaining: float = 0.0,
+    ai_fps: float = 0.0,
+    distance_cm: Optional[float] = None,
+    distance_zone: str = "",
+    dx: Optional[float] = None
 ) -> np.ndarray:
     """
     Renders a minimalist top module HUD displaying only 'Nexus' and 'On/Off'.
@@ -223,6 +227,74 @@ def draw_top_module_hud(
     ty2 = by1 + 70
     cv2.putText(canvas, state_text, (tx2, ty2),
                 cv2.FONT_HERSHEY_DUPLEX, 1.0, status_color, 2, cv2.LINE_AA)
+
+    # -------------------------------------------------------------------------
+    # Top-Left Telemetry Box: AI Inference FPS & Ultrasonic Distance
+    # -------------------------------------------------------------------------
+    if distance_cm is None:
+        dist_text = "Jarak: -- cm"
+        dist_color = (180, 180, 180)
+    else:
+        zone_suffix = f" ({distance_zone})" if distance_zone else ""
+        if distance_cm >= 900.0:
+            dist_text = f"Jarak: >400 cm{zone_suffix}"
+        else:
+            dist_text = f"Jarak: {distance_cm:.1f} cm{zone_suffix}"
+
+        if distance_zone == "STOP" or distance_cm <= 50.0:
+            dist_color = (70, 70, 255)   # Merah (BGR)
+        elif distance_zone == "SIAGA":
+            dist_color = (0, 200, 255)   # Kuning/Oranye (BGR)
+        else:
+            dist_color = (0, 230, 80)    # Hijau (BGR)
+
+    ai_text = f"AI FPS: {ai_fps:4.1f} | Cam: {fps:4.1f}"
+    (aw, _), _ = cv2.getTextSize(ai_text, cv2.FONT_HERSHEY_SIMPLEX, 0.55, 1)
+    (dw, _), _ = cv2.getTextSize(dist_text, cv2.FONT_HERSHEY_SIMPLEX, 0.58, 2)
+    panel_w = max(aw, dw) + 24
+    panel_h = 62
+    px1, py1, px2, py2 = 16, 16, 16 + panel_w, 16 + panel_h
+
+    panel_overlay = canvas.copy()
+    cv2.rectangle(panel_overlay, (px1, py1), (px2, py2), (18, 18, 22), -1)
+    cv2.rectangle(panel_overlay, (px1, py1), (px2, py2), (90, 90, 100), 1)
+    cv2.addWeighted(panel_overlay, 0.75, canvas, 0.25, 0, canvas)
+
+    cv2.putText(canvas, ai_text, (px1 + 12, py1 + 24),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.55, (235, 235, 235), 1, cv2.LINE_AA)
+    cv2.putText(canvas, dist_text, (px1 + 12, py1 + 50),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.58, dist_color, 2, cv2.LINE_AA)
+
+    # -------------------------------------------------------------------------
+    # Bottom-Right Telemetry Box: Horizontal Offset (dx)
+    # -------------------------------------------------------------------------
+    if is_on and dx is not None:
+        dx_text = f"dx: {dx:+.2f}"
+        if -0.15 <= dx <= 0.15:
+            dx_color = (0, 230, 80)    # Hijau: Lurus
+        elif dx > 0.15:
+            dx_color = (0, 180, 255)   # Amber: Belok
+        else:
+            dx_color = (255, 210, 0)   # Cyan: Belok
+    else:
+        dx_text = "dx: --"
+        dx_color = (180, 180, 180)
+
+    (dx_w, dx_h), _ = cv2.getTextSize(dx_text, cv2.FONT_HERSHEY_SIMPLEX, 0.65, 2)
+    dx_panel_w = dx_w + 28
+    dx_panel_h = dx_h + 22
+    dx_x2 = w - 16
+    dx_y2 = h - 16
+    dx_x1 = dx_x2 - dx_panel_w
+    dx_y1 = dx_y2 - dx_panel_h
+
+    dx_overlay = canvas.copy()
+    cv2.rectangle(dx_overlay, (dx_x1, dx_y1), (dx_x2, dx_y2), (18, 18, 22), -1)
+    cv2.rectangle(dx_overlay, (dx_x1, dx_y1), (dx_x2, dx_y2), (90, 90, 100), 1)
+    cv2.addWeighted(dx_overlay, 0.75, canvas, 0.25, 0, canvas)
+
+    cv2.putText(canvas, dx_text, (dx_x1 + 14, dx_y2 - 11),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.65, dx_color, 2, cv2.LINE_AA)
 
     return canvas
 
@@ -425,6 +497,8 @@ class TopModule:
         print("            Show Victory Sign (✌️) to Lock onto target and toggle NEXUS ON/OFF.\n")
 
         fps_buffer = []
+        ai_fps_buffer = []
+        avg_ai_fps = 0.0
         frame_idx = 0
         last_raw_persons: List[PersonDetection] = []
         last_gestures: List[GestureDetection] = []
@@ -471,7 +545,14 @@ class TopModule:
                     )
 
                     if need_yolo_sync:
+                        t_ai_start = time.perf_counter()
                         raw_persons = self.person_detector.detect(frame)
+                        t_ai_ms = (time.perf_counter() - t_ai_start) * 1000.0
+                        if t_ai_ms > 0:
+                            ai_fps_buffer.append(1000.0 / t_ai_ms)
+                            if len(ai_fps_buffer) > 10:
+                                ai_fps_buffer.pop(0)
+                            avg_ai_fps = sum(ai_fps_buffer) / len(ai_fps_buffer)
                         last_raw_persons = raw_persons
                         tracks = self.tracker.update(raw_persons)
                         locked_person, target_event = self.target_manager.update(tracks)
@@ -547,7 +628,14 @@ class TopModule:
                     # =========================================================
                     # Step 1: Person Detection (YOLO with detect_interval)
                     if frame_idx % self.detect_interval == 0:
+                        t_ai_start = time.perf_counter()
                         raw_persons = self.person_detector.detect(frame)
+                        t_ai_ms = (time.perf_counter() - t_ai_start) * 1000.0
+                        if t_ai_ms > 0:
+                            ai_fps_buffer.append(1000.0 / t_ai_ms)
+                            if len(ai_fps_buffer) > 10:
+                                ai_fps_buffer.pop(0)
+                            avg_ai_fps = sum(ai_fps_buffer) / len(ai_fps_buffer)
                         last_raw_persons = raw_persons
                     else:
                         raw_persons = last_raw_persons
@@ -635,6 +723,8 @@ class TopModule:
                     fps_buffer.pop(0)
                 avg_fps = sum(fps_buffer) / len(fps_buffer)
 
+                dist_cm, dist_zone = self.uart_bridge.read_telemetry()
+
                 # Step 8: Render Composite HUD
                 annotated_frame = draw_top_module_hud(
                     frame=frame,
@@ -648,7 +738,11 @@ class TopModule:
                     latency_ms=t_latency,
                     fps=avg_fps,
                     is_flipped=self.flip_horizontal,
-                    cooldown_remaining=self.state_machine.cooldown_remaining
+                    cooldown_remaining=self.state_machine.cooldown_remaining,
+                    ai_fps=avg_ai_fps,
+                    distance_cm=dist_cm,
+                    distance_zone=dist_zone,
+                    dx=target_dx if is_active else None
                 )
 
                 # Terminal telemetry log

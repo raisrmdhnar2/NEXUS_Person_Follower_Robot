@@ -79,11 +79,19 @@ class FaceDisplayManager:
             assets_dir: Path to directory containing video face clips (optional).
         """
         self.window_name = window_name
+        self.default_width = width
+        self.default_height = height
         self.width = width
         self.height = height
         self.is_fullscreen = fullscreen
         self.display_mode = display_mode
         self.is_window_created = False
+
+        if self.is_fullscreen:
+            scr_w, scr_h = self._detect_screen_resolution()
+            if scr_w > 0 and scr_h > 0:
+                self.width = scr_w
+                self.height = scr_h
 
         # Asset Directory for optional pre-rendered video clips (docs/ui.md)
         if assets_dir is None:
@@ -134,16 +142,49 @@ class FaceDisplayManager:
                 if cap.isOpened():
                     self.video_captures[expr] = cap
 
+    def _detect_screen_resolution(self) -> Tuple[int, int]:
+        """Detects primary monitor resolution portably (tkinter or xrandr)."""
+        try:
+            import tkinter as tk
+            root = tk.Tk()
+            root.withdraw()
+            sw = int(root.winfo_screenwidth())
+            sh = int(root.winfo_screenheight())
+            root.destroy()
+            if sw >= 320 and sh >= 240:
+                return sw, sh
+        except Exception:
+            pass
+
+        try:
+            import re
+            import subprocess
+            out = subprocess.check_output(["xrandr"], stderr=subprocess.DEVNULL).decode("utf-8", errors="ignore")
+            m = re.search(r"(\d+)x(\d+)\s+\d+\.\d+\*", out)
+            if m:
+                return int(m.group(1)), int(m.group(2))
+        except Exception:
+            pass
+
+        return 0, 0
+
     def setup_window(self):
         """Creates and configures the OpenCV window with fullscreen capability."""
         if self.is_window_created:
             return
 
-        cv2.namedWindow(self.window_name, cv2.WINDOW_NORMAL)
+        win_flags = cv2.WINDOW_NORMAL | cv2.WINDOW_GUI_NORMAL
+        if hasattr(cv2, "WINDOW_FREERATIO"):
+            win_flags |= cv2.WINDOW_FREERATIO
+        cv2.namedWindow(self.window_name, win_flags)
         if self.is_fullscreen:
+            scr_w, scr_h = self._detect_screen_resolution()
+            if scr_w > 0 and scr_h > 0:
+                self.width, self.height = scr_w, scr_h
             cv2.setWindowProperty(self.window_name, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
         else:
-            cv2.resizeWindow(self.window_name, self.width, self.height)
+            self.width, self.height = self.default_width, self.default_height
+            cv2.resizeWindow(self.window_name, self.default_width, self.default_height)
 
         self.is_window_created = True
 
@@ -153,9 +194,13 @@ class FaceDisplayManager:
         self.setup_window()
         if self.is_fullscreen:
             cv2.setWindowProperty(self.window_name, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
+            scr_w, scr_h = self._detect_screen_resolution()
+            if scr_w > 0 and scr_h > 0:
+                self.width, self.height = scr_w, scr_h
         else:
             cv2.setWindowProperty(self.window_name, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_NORMAL)
-            cv2.resizeWindow(self.window_name, self.width, self.height)
+            self.width, self.height = self.default_width, self.default_height
+            cv2.resizeWindow(self.window_name, self.default_width, self.default_height)
         print(f"[FaceDisplay] Fullscreen: {'ENABLED' if self.is_fullscreen else 'WINDOWED'}")
 
     def cycle_display_mode(self) -> DisplayMode:
@@ -210,13 +255,15 @@ class FaceDisplayManager:
 
         self._update_animation_clocks()
 
-        # Eye Geometry
+        # Eye Geometry (Uniformly scaled to look balanced on any aspect ratio)
+        base_unit = min(w, h)
+        scale = max(0.7, base_unit / 480.0)
         center_y = int(h * 0.44)
         eye_spacing = int(w * 0.22)
         left_eye_center = (int(w / 2 - eye_spacing), center_y)
         right_eye_center = (int(w / 2 + eye_spacing), center_y)
-        eye_rx = int(w * 0.085)
-        eye_ry = int(h * 0.17)
+        eye_rx = int(base_unit * 0.145)
+        eye_ry = int(base_unit * 0.175)
 
         # Base Color based on Expression
         if expression in [FaceExpression.ACTIVATION, FaceExpression.FOLLOWING, FaceExpression.RELIEVED]:
@@ -355,15 +402,18 @@ class FaceDisplayManager:
         pill_text = "NEXUS // ON" if is_on_state else "NEXUS // OFF"
         pill_color = self.COLOR_GREEN if is_on_state else self.COLOR_RED
 
-        (tw, th), bl = cv2.getTextSize(pill_text, cv2.FONT_HERSHEY_DUPLEX, 0.70, 1)
-        pw = tw + 40
-        ph = th + 18
+        pill_font_scale = 0.70 * scale
+        pill_thick = max(1, int(round(1 * scale)))
+        (tw, th), bl = cv2.getTextSize(pill_text, cv2.FONT_HERSHEY_DUPLEX, pill_font_scale, pill_thick)
+        pad_x = int(20 * scale)
+        pw = tw + pad_x * 2
+        ph = th + int(18 * scale)
         px1 = (w - pw) // 2
-        py1 = 18
+        py1 = int(18 * scale)
         cv2.rectangle(canvas, (px1, py1), (px1 + pw, py1 + ph), (20, 18, 25), -1)
-        cv2.rectangle(canvas, (px1, py1), (px1 + pw, py1 + ph), pill_color, 1, cv2.LINE_AA)
-        cv2.putText(canvas, pill_text, (px1 + 20, py1 + ph - bl - 3),
-                    cv2.FONT_HERSHEY_DUPLEX, 0.70, pill_color, 1, cv2.LINE_AA)
+        cv2.rectangle(canvas, (px1, py1), (px1 + pw, py1 + ph), pill_color, max(1, int(round(scale))), cv2.LINE_AA)
+        cv2.putText(canvas, pill_text, (px1 + pad_x, py1 + ph - bl - int(3 * scale)),
+                    cv2.FONT_HERSHEY_DUPLEX, pill_font_scale, pill_color, pill_thick, cv2.LINE_AA)
 
     # -------------------------------------------------------------------------
     # Composite Master Frame Builder

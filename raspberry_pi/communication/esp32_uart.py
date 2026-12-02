@@ -21,8 +21,9 @@ Features:
 """
 
 import glob
+import re
 import time
-from typing import Optional
+from typing import Optional, Tuple
 
 try:
     import serial
@@ -75,6 +76,11 @@ class Esp32UartBridge:
         self.last_send_time: float = 0.0
         self.last_command: str = "s"
         self.total_bytes_sent: int = 0
+
+        self.last_distance_cm: Optional[float] = None
+        self.last_zone: str = ""
+        self.last_telemetry_time: float = 0.0
+        self._rx_buffer: str = ""
 
         if self.enabled:
             self.connect()
@@ -204,6 +210,37 @@ class Esp32UartBridge:
             self.close()
             self.is_simulated = True
             return False
+
+    def read_telemetry(self, stale_timeout: float = 1.5) -> Tuple[Optional[float], str]:
+        """
+        Non-blocking read of ESP32 serial telemetry lines (e.g. 'Zone: JALAN | ... | US: 85.2 cm').
+        Returns (last_distance_cm, last_zone), expiring to (None, "") if stale.
+        """
+        if not self.is_simulated and self.is_connected and self.serial_conn is not None:
+            try:
+                waiting = self.serial_conn.in_waiting
+                if waiting > 0:
+                    chunk = self.serial_conn.read(waiting).decode("ascii", errors="ignore")
+                    self._rx_buffer += chunk
+                    if "\n" in self._rx_buffer:
+                        lines = self._rx_buffer.split("\n")
+                        self._rx_buffer = lines[-1]
+                        for line in lines[:-1]:
+                            m_dist = re.search(r"(?:US|ToF):\s*([0-9]+(?:\.[0-9]+)?)\s*cm", line)
+                            if m_dist:
+                                self.last_distance_cm = float(m_dist.group(1))
+                                self.last_telemetry_time = time.time()
+                            m_zone = re.search(r"Zone:\s*([A-Za-z_]+)", line)
+                            if m_zone:
+                                self.last_zone = m_zone.group(1).upper()
+                    if len(self._rx_buffer) > 512:
+                        self._rx_buffer = self._rx_buffer[-128:]
+            except Exception:
+                pass
+
+        if self.last_distance_cm is not None and (time.time() - self.last_telemetry_time) > stale_timeout:
+            return None, ""
+        return self.last_distance_cm, self.last_zone
 
     def close(self):
         """Closes serial connection cleanly."""

@@ -4,6 +4,7 @@ vncviewer 192.168.0.79
 
 ping raspberrypi.local
 
+----------------------------------------------------------------------------------------------------------------
 python top_module.py --detect-interval 3
 python top_module.py --model models/yolo/yolov8n.pt --imgsz 320 --fullscreen --detect-interval 5
 python top_module.py --model models/yolo/yolov8n_ncnn_model --imgsz 320 --detect-interval 8 --fullscreen
@@ -13,34 +14,30 @@ QT_QPA_PLATFORM=xcb python top_module.py --model models/yolo/yolov8n_ncnn_model 
 QT_QPA_PLATFORM=xcb python top_module.py --model models/yolo/yolov8n_ncnn_model --imgsz 320 --detect-interval 8 --display-mode camera_hud --fullscreen
 
 python3 -m serial.tools.miniterm /dev/ttyACM0 115200
+--------------------------------------------------------------------------------------------------------------------
+
 
 # Remote GPU Inference Mode (UB AI Hub via VS Code Tunnel)
 python test_remote_connection.py --server https://<TUNNEL-URL>.devtunnels.ms
 QT_QPA_PLATFORM=xcb python top_module_remote.py --server https://<TUNNEL-URL>.devtunnels.ms --display-mode face_only --face-fullscreen
 QT_QPA_PLATFORM=xcb python top_module_remote.py --server https://<TUNNEL-URL>.devtunnels.ms --display-mode camera_hud
 
+----------------------------------------------------------------------------------------------------------------------------
+
 -0.15 < x < 0.15
 # Versi 2 (Rekomendasi Utama - Bebas Macet 4 Detik):
 QT_QPA_PLATFORM=xcb python top_module_remote_v2.py --server https://tjf578vg-8080.asse.devtunnels.ms/ --display-mode face_only
 QT_QPA_PLATFORM=xcb python top_module_remote_v2.py --server https://tjf578vg-8080.asse.devtunnels.ms/ --display-mode camera_hud
 
-# Mode dengan tampilan kamera & deteksi orang (Camera HUD):
-QT_QPA_PLATFORM=xcb python top_module_remote.py --server https://tjf578vg-8080.asse.devtunnels.ms/ --display-mode camera_hud
-
-# Atau mode layar Wajah NEXUS:
-QT_QPA_PLATFORM=xcb python top_module_remote.py --server https://tjf578vg-8080.asse.devtunnels.ms/ --display-mode face_only
-
-
-# 1. Masuk ke server lewat VS Code Tunnel, ketik:
-tmux new -s nexus_server
-
-# 2. Jalankan server:
-python server_yolo_gpu.py --port 8080
-
+-----------------------------------------------------------------------------------------------------------------------------
 # 3. Lepaskan sesi agar jalan di background:
 # Tekan tombol Ctrl + B, lalu tekan tombol D (Detach)
 
-# Di terminal server, cukup jalankan:
-cloudflared tunnel --url http://localhost:8080
+nohup python server_yolo_gpu.py --port 8080 > server.log 2>&1 &
+tail -n 10 server.log
+tail -f server.log
+pkill -f server_yolo_gpu.py
+pgrep -f server_yolo_gpu.py
 
-python test_remote_connection.py --server https://tjf578vg-8080.asse.devtunnels.ms/
+python test_remote_connection.py --server https://tjf578vg-8080.asse.devtunnels.ms
+minicom -b 115200 -o -D /dev/ttyUSB0

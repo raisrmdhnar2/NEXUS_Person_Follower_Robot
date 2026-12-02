@@ -1,0 +1,124 @@
+BAB IV
+PEMBAHASAN
+
+4.1. Kegiatan Selama PKL
+Selama melaksanakan Praktik Kerja Lapangan (PKL) di Direktorat Teknologi Informasi (DTI) Universitas Brawijaya, penulis mengikuti rangkaian kegiatan yang berfokus pada perancangan dan implementasi "NEXUS Person Follower Robot". Proyek ini merupakan pengembangan robot beroda pemandu dan pengikut manusia mandiri (Human-Following Robot) berbasis kecerdasan buatan, visi komputer, dan sistem tertanam. Kegiatan ini mencakup pembelajaran mandiri, perancangan sistem visual dan antarmuka, perancangan subsistem kelistrikan dan kendali tertanam, perakitan mekanik bodi robot, hingga pengujian dan evaluasi kinerja secara menyeluruh.
+
+Seluruh kegiatan dilaksanakan secara sistematis sesuai dengan timeline pengembangan proyek yang telah direncanakan bersama pembimbing lapangan dan tim teknis DTI Universitas Brawijaya. Secara umum, pelaksanaan kegiatan selama PKL terbagi ke dalam lima bagian utama sebagai berikut:
+
+1. Pembelajaran dan Analisis Kebutuhan Sistem
+Pada tahap awal PKL, penulis melakukan studi literatur dan pembelajaran mandiri mengenai teknologi dasar yang digunakan dalam pembangunan robot pengikut manusia. Materi yang dipelajari mencakup kinematika mobile robot roda diferensial (differential drive mobile robot), algoritma visi komputer dan deep learning, antarmuka interaksi manusia dan robot (Human-Robot Interaction/HRI), serta komunikasi data serial antar-pengendali.
+
+Selain itu, dilakukan analisis kebutuhan sistem bersama pembimbing lapangan untuk menetapkan spesifikasi fungsional dan operasional robot NEXUS. Kebutuhan fungsional yang ditetapkan meliputi kemampuan robot dalam mengenali keberadaan pengunjung/manusia, mengunci target spesifik melalui gestur autentikasi kata sandi (victory sign), mengikuti pergerakan target pada jarak aman secara real-time, memberikan umpan balik visual dan audio (JARVIS voice), serta sistem pengereman darurat otomatis berbasis sensor jarak ultrasonik. Dari analisis ini disusun arsitektur dua tingkat pengendali: tingkat tinggi (High-Level Controller) menggunakan Single Board Computer Raspberry Pi untuk pengolahan AI/visi, dan tingkat rendah (Low-Level Controller) menggunakan mikrokontroler dual-core ESP32-S3 untuk kendali motorik real-time.
+
+2. Perancangan Computer Vision dan UI
+Tahap kedua difokuskan pada perancangan dan pengembangan perangkat lunak kecerdasan buatan (Computer Vision) dan antarmuka visual (User Interface / UI) yang dijalankan pada Raspberry Pi. Pada subsistem visi komputer, penulis mengimplementasikan arsitektur pipa pemrosesan visual terpisah (decoupled pipeline):
+a. Person Detection: Menggunakan model deep learning YOLOv8n untuk mendeteksi keberadaan tubuh manusia (bounding box) secara berkala.
+b. Target Tracking & Association: Menggabungkan IoU-based Tracker untuk menjaga persistensi identitas target (Track ID) serta Fast Visual Tracker (OpenCV KCF/CSRT) berkecepatan tinggi (~2–4 ms per frame) agar pelacakan tetap berjalan mulus pada 25–30 FPS tanpa membebani prosesor.
+c. Gesture Recognition & Authentication: Menerapkan algoritma estimasi sendi tangan MediaPipe Hands dan cadangan OpenCV (segmentasi warna kulit dan convexity defects) untuk mendeteksi gestur tangan sebagai kunci aktivasi (NEXUS ON/OFF).
+d. Optimasi Model Edge AI: Melakukan kuantisasi model deep learning ke format TFLite (INT8/INT16) dan ekspor ke framework NCNN terkompresi untuk instruksi akselerasi ARM NEON pada prosesor Raspberry Pi.
+
+Pada perancangan UI, dikembangkan antarmuka ekspresi wajah interaktif (Expressive Face UI) berbasis grafis prosedural OpenCV yang dapat beralih mode tampilan (Face Only, Face Picture-in-Picture, dan Camera HUD). Selain visual, subsistem ini diintegrasikan dengan manajemen audio interaktif berbasis server PipeWire (pw-play) untuk memutar dialog sambutan pengunjung dan konfirmasi status penguncian target.
+
+3. Perancangan Electrical dan Embedded System
+Tahap ketiga berfokus pada perancangan arsitektur kelistrikan, instrumentasi sensor, dan sistem pengendali tertanam berbasis mikrokontroler ESP32-S3. Penulis merancang skema distribusi daya mandiri bertenaga baterai untuk mencatu daya Raspberry Pi, mikrokontroler ESP32-S3, sensor, dan motor driver bertenaga tinggi.
+
+Perancangan perangkat lunak tertanam (firmware) pada ESP32-S3 memanfaatkan sistem operasi waktu nyata (FreeRTOS Dual-Core):
+a. Core 0 (I/O dan Sensor): Didedikasikan untuk komunikasi data serial UART berkecepatan 115200 bps dengan pembatas frekuensi transmisi 25 Hz guna mencegah buffer overflow, serta akuisisi data jarak secara terus-menerus dari sensor ultrasonik HC-SR04 melalui pin Trigger dan Echo.
+b. Core 1 (Kinematika dan Kontrol Motor): Didedikasikan untuk mengeksekusi perhitungan kinematika diferensial, algoritma kendali kecepatan Proportional-Integral-Derivative (PID), kompensasi deadband untuk gir motor DC PG36, serta kendali keselamatan berbasis histeresis (jarak rem <= 50 cm, lepas rem >= 65 cm).
+c. Aktuator dan Penggerak: Pengendalian motor driver H-Bridge BTS7960 ganda untuk mengatur arah putaran dan kecepatan motor PG36 planetary geared 24V secara presisi.
+
+4. Perakitan Body Robot
+Tahap keempat adalah fabrikasi mekanik dan integrasi fisik seluruh komponen ke dalam sasis robot. Desain mekanik robot mengusung konfigurasi differential drive beroda tiga yang terdiri dari dua buah roda penggerak utama di sisi kiri dan kanan serta satu buah roda bebas (caster wheel) di bagian depan/belakang sebagai penyeimbang titik beban.
+
+Proses perakitan meliputi:
+a. Pemasangan braket motor dan perakitan motor PG36 Planetary Gear beserta roda pada sasis dasar (base chassis).
+b. Pembuatan kompartemen elektronik bertingkat untuk menempatkan baterai, modul regulator step-down, driver BTS7960, dan mikrokontroler ESP32-S3 secara terisolasi guna menghindari interferensi elektromagnetik (EMI).
+c. Pemasangan sensor jarak HC-SR04 pada posisi sentral bemper bawah untuk pendeteksian rintangan dan halangan secara akurat.
+d. Perakitan tiang penyangga atas (torso/head) untuk menopang kamera USB sudut pandang depan dan layar display LCD/monitor yang menampilkan UI wajah robot.
+e. Manajemen perkabelan (cable management) untuk memastikan kerapian, keselamatan jalur arus tinggi motor, serta keandalan koneksi USB dan serial selama robot bermanuver.
+
+5. Pengujian Akhir dan Evaluasi
+Tahap akhir difokuskan pada pengujian integrasi menyeluruh dan evaluasi performa sistem robot di lingkungan uji nyata lantai gedung Direktorat Teknologi Informasi Universitas Brawijaya. Pengujian dilakukan melalui serangkaian skenario:
+a. Pengujian Visi dan Autentikasi: Menguji akurasi deteksi manusia oleh model YOLO NCNN pada berbagai jarak (1–4 meter) dan kondisi pencahayaan, serta ketepatan sistem dalam menerima/menolak gestur aktivasi.
+b. Pengujian Pelacakan dan Manuver Belok: Menguji kestabilan pelacak visual KCF saat target manusia bergerak berjalan lurus, berbelok tajam, hingga berhenti mendadak.
+c. Pengujian Komunikasi Serial dan Keandalan Motor: Memastikan nilai koordinat horizontal (dx) tertransmisi tanpa lag/packet loss pada frekuensi 25 Hz, serta respon motorik driver BTS7960 dalam mengimbangi kecepatan target.
+d. Pengujian Sistem Keselamatan Sensor Ultrasonik HC-SR04: Memvalidasi fungsi pengereman darurat dan histeresis jarak agar robot dapat berhenti mulus sebelum menyentuh target atau rintangan mendadak.
+e. Evaluasi Kinerja Komputasi: Mengukur konsumsi sumber daya CPU, memori, latensi inferensi (ms), dan stabilitas frame rate (FPS) pada Raspberry Pi.
+
+Selama proses pengujian, penulis mengidentifikasi beberapa kendala teknis lapangan seperti konflik driver audio ALSA (error 524) yang berhasil diatasi melalui migrasi ke PipeWire, penurunan latensi komputasi dari 14.000 ms menjadi di bawah 100 ms dengan format NCNN 320x320, serta eliminasi bug pemotongan suara audio dialog. Hasil evaluasi akhir menunjukkan bahwa sistem NEXUS Person Follower Robot mampu beroperasi secara stabil, responsif, dan aman sebagai robot pemandu interaktif.
+
+
+4.2. Pengerjaan Proyek Robot Penyambut Tamu Setiap Fase
+Pengembangan sistem NEXUS Person Follower Robot di Direktorat Teknologi Informasi (DTI) Universitas Brawijaya dilakukan secara bertahap dan terstruktur melalui lima fase utama. Pendekatan berbasis fase ini diterapkan untuk memastikan setiap modul perangkat keras, algoritma kecerdasan buatan, sistem kendali tertanam, serta antarmuka interaksi pengguna dapat terintegrasi secara modular, teruji, dan stabil sebelum diimplementasikan pada kondisi operasional riil.
+
+Fase 1 : Analisis Kebutuhan, Konsep Desain, dan Perancangan Arsitektur Sistem
+
+Gambar 4.1. Diagram Arsitektur Sistem Dua Tingkat Robot NEXUS
+Gambar 4.2. Diagram Finite State Machine (FSM) Pengoperasian Robot NEXUS
+
+Pada fase awal, pengembangan difokuskan pada perumusan konsep fungsional robot penyambut tamu yang adaptif dan interaktif di lobi gedung DTI Universitas Brawijaya. Dari hasil observasi kebutuhan mitra, dirumuskan konsep robot pemandu mandiri bernama NEXUS dengan konfigurasi mekanik differential drive beroda tiga, yang mengombinasikan dua roda penggerak independen di bagian belakang dan satu roda kastor pasif di bagian depan sebagai penyeimbang beban.
+
+Untuk menangani beban komputasi visi komputer yang intensif tanpa mengorbankan stabilitas kendali motorik real-time, dirancang arsitektur sistem komputasi dua tingkat (two-tier architecture):
+1. Pengendali Tingkat Tinggi (High-Level Controller): Menggunakan Single Board Computer (SBC) Raspberry Pi 5 yang bertugas mengakuisisi citra video dari kamera USB, menjalankan inferensi model deteksi manusia dan pengenalan gestur tangan, mengelola pelacakan target, mengalkulasi deviasi posisi target, serta mengendalikan tampilan ekspresi wajah HMI dan pemutaran audio sambutan.
+2. Pengendali Tingkat Rendah (Low-Level Controller): Menggunakan mikrokontroler ESP32-S3 berbasis FreeRTOS yang bertugas menerima perintah pergerakan serial UART dari Raspberry Pi, membaca sensor jarak ultrasonik HC-SR04, membaca umpan balik enkoder motor, mengeksekusi algoritma kendali kecepatan PID lingkar tertutup, mengompensasi deadband girboks motor DC PG36, serta mengontrol driver H-Bridge BTS7960.
+
+Selain itu, dirancang diagram state machine utama sistem yang mengatur alur logika operasional robot secara deterministik, mencakup status OFF (standby pasif), GREETING (menyapa pengunjung yang mendekat), TARGET_LOCK (mengunci target yang memberikan gestur autentikasi valid), FOLLOW (mengikuti pergerakan target pada jarak aman), TARGET_LOST (mencari target yang terhalang sementara), DEACTIVATION (menonaktifkan penguncian via gestur sandi), dan SYSTEM_ERROR (protokol keselamatan saat terjadi kegagalan perangkat keras).
+
+Fase 2 : Pengembangan Perangkat Lunak Visi Komputer dan Antarmuka HMI (Raspberry Pi 5)
+
+Gambar 4.3. Deteksi Manusia YOLOv8 dan Estimasi Sendi Tangan MediaPipe
+Gambar 4.4. Antarmuka Wajah Emoji Interaktif (Expressive Face UI) dan Tampilan HUD
+
+Pada fase kedua, pengembangan diarahkan pada realisasi perangkat lunak cerdas pada Raspberry Pi 5. Subsistem visi komputer dirancang menggunakan arsitektur pipa visual terpisah (decoupled vision pipeline) untuk menjaga efisiensi komputasi:
+1. Person Detection: Inferensi pendeteksian manusia menggunakan model deep learning YOLOv8n. Agar dapat dieksekusi secara mulus pada arsitektur ARM SBC tanpa GPU diskrit, model diekspor dan dikuantisasi ke dalam format NCNN 320x320. Optimasi ini menghasilkan pemangkasan latensi inferensi secara drastis dari 14.000 ms (pada format PyTorch standar) menjadi di bawah 100 ms per frame, sehingga memungkinkan throughput pemrosesan stabil pada 25–30 FPS.
+2. Fast Visual Tracker & Data Association: Deteksi YOLO dieksekusi secara periodik sebagai verifikator, sementara kontinuitas pelacakan target antarfram dieksekusi oleh Fast Visual Tracker (KCF/CSRT OpenCV) yang memiliki latensi pemrosesan sangat rendah (hanya 2–4 ms per frame). Algoritma IoU Tracker diterapkan untuk mempertahankan Track ID target secara konsisten dan mencegah terjadinya pergantian identitas target (identity switch) di lingkungan dinamis.
+3. Gesture Recognition & Authentication: Untuk mengamankan akses kendali robot, diterapkan sistem kata sandi nirkontak (touchless password) berupa gestur tangan "victory sign" (✌️). Algoritma MediaPipe Hands mengekstraksi 21 koordinat sendi tangan 3D secara presisi untuk memvalidasi posisi sendi jari telunjuk dan tengah yang terentang serta jari manis dan kelingking yang terlipat. Sebagai lapisan redundansi, disiapkan algoritma analisis kontur segmentasi warna kulit dan convexity defects OpenCV untuk memastikan gestur tetap terbaca meskipun terjadi variasi pencahayaan. Mekanisme anti-hijack memastikan robot hanya menerima instruksi deaktivasi dari target yang sedang dikunci.
+
+Pada subsistem Human-Machine Interface (HMI), dikembangkan antarmuka ekspresi wajah interaktif (Expressive Face UI) berbasis grafis prosedural OpenCV yang ditampilkan pada monitor robot. Antarmuka ini menghadirkan animasi kedipan mata alami (micro-blinking) tiap 3–5 detik dan fitur gaze direction tracking (pupil mata melirik ke kiri atau ke kanan menyesuaikan arah belok robot). Selain antarmuka visual, sistem diintegrasikan dengan modul audio sambutan pengunjung (JARVIS voice greets) yang dijalankan melalui server audio PipeWire untuk memberikan konfirmasi suara saat target terkunci, saat target hilang, serta saat robot kembali ke mode siaga.
+
+Fase 3 : Perancangan Perangkat Keras, Kelistrikan, dan Sistem Tertanam (ESP32-S3)
+
+Gambar 4.5. Diagram Skema Pengkabelan Kelistrikan dan Instrumentasi Sensor
+Gambar 4.6. Diagram Alir Multitasking FreeRTOS Dual-Core pada ESP32-S3
+
+Fase ketiga berfokus pada perancangan subsistem kelistrikan, instrumentasi sensor, dan pengembangan firmware tertanam pada mikrokontroler ESP32-S3. Sumber daya utama robot disuplai oleh paket baterai Li-ion 24V DC. Jalur daya dibagi menjadi dua cabang utama: suplai langsung 24V menuju modul driver motor BTS7960, serta suplai yang diturunkan melalui modul DC-DC Step-Down Buck Converter teregulasi menjadi 5V untuk mencatu daya Raspberry Pi 5, ESP32-S3, dan instrumentasi sensor. Seluruh ground kelistrikan dihubungkan secara terpadu (common ground) untuk menjaga kestabilan sinyal logika.
+
+Sebagai aktuator penggerak, dipilih sepasang motor DC PG36 Planetary Geared 24V berkecepatan nominal 222 RPM yang dilengkapi magnetic hall-effect quadrature encoder. Motor dikendalikan melalui driver ganda BTS7960 berkapasitas arus puncak 43A yang memberikan proteksi arus lebih dan kemampuan pengereman aktif (active braking). Untuk instrumentasi pengukuran jarak fisik, disematkan modul sensor ultrasonik HC-SR04 yang terhubung ke pin GPIO ESP32-S3 melalui jalur Trigger dan Echo dengan rangkaian pembagi tegangan (voltage divider) agar sinyal pantulan aman bagi level logika 3.3V mikrokontroler.
+
+Firmware mikrokontroler dikembangkan di atas sistem operasi waktu nyata (FreeRTOS Dual-Core) untuk memisahkan beban kerja secara deterministik:
+1. Core 0 (Manajemen I/O dan Komunikasi): Didedikasikan untuk membaca dan mem-parsing paket data serial UART berformat kontinu "[cmd],[dx]
+" pada baudrate 115200 bps dengan pembatasan laju transmisi 25 Hz untuk mengeliminasi penumpukan buffer. Core 0 juga bertugas mengakuisisi jarak fisik target dari sensor ultrasonik HC-SR04 secara periodik dengan memancarkan pulsa trigger ultrasonik 40 kHz dan menghitung durasi waktu pantul pulsa echo untuk memperoleh data jarak secara akurat, serta membaca interupsi pulsa enkoder motor.
+2. Core 1 (Kinematika dan Kendali Motorik Loop Tertutup): Bertugas mengeksekusi perhitungan kinematika diferensial robot, di mana kecepatan sudut belok roda dihitung proporsional terhadap deviasi horizontal dx dari kamera:
+   v_L = v - (omega * L) / 2
+   v_R = v + (omega * L) / 2
+   Keluaran kinematika diproses melalui algoritma kendali kecepatan Proportional-Integral-Derivative (PID) inkremental diskrit untuk memastikan kecepatan aktual roda sesuai dengan kecepatan target. Untuk mengatasi gesekan mekanis awal (stiction) pada girboks planetary PG36, ditambahkan kompensasi deadband berupa offset PWM awal (+-35 PWM).
+3. Logika Keselamatan dan Rem Darurat: Mengimplementasikan sistem pengereman berbasis histeresis jarak; jika sensor HC-SR04 mendeteksi jarak objek <= 50 cm, mikrokontroler langsung mengaktifkan rem darurat (isEmergencyBrake = TRUE) dengan menonaktifkan pin enable driver (L_EN dan R_EN = LOW) dan mereset akumulasi integral PID (anti-windup). Rem hanya dilepaskan jika jarak kembali >= 65 cm. Selain itu, diterapkan Hardware Watchdog Timer yang otomatis menghentikan robot jika komunikasi UART dari Raspberry Pi terputus lebih dari 500 ms.
+
+Fase 4 : Fabrikasi Mekanik, Tata Letak Komponen, dan Integrasi Robot
+
+Gambar 4.7. Struktur Fisik dan Perakitan Bodi Robot NEXUS
+
+Pada fase keempat, dilakukan perakitan mekanis dan pengintegrasian fisik seluruh subsistem ke dalam sasis robot NEXUS. Struktur robot mengadopsi platform differential drive dengan tata letak roda penggerak utama di bagian belakang dan satu roda kastor bebas di bagian depan guna menopang titik pusat gravitasi robot secara stabil saat melakukan manuver percepatan maupun pengereman.
+
+Tahapan fabrikasi dan integrasi mekanik meliputi:
+1. Perakitan Sasis Dasar (Base Chassis): Pemasangan braket motor berbahan logam kokoh untuk menopang sepasang motor PG36 Planetary Gear beserta kopling roda karet dengan cengkeraman tinggi pada permukaan lantai lobi.
+2. Penataan Kompartemen Elektronik Bertingkat: Kompartemen elektronik dirancang dengan pemisahan fisik bertingkat (multi-deck isolation). Kompartemen bawah menampung baterai 24V dan modul driver BTS7960 yang membawa arus daya tinggi. Kompartemen atas menampung papan mikrokontroler ESP32-S3, modul step-down converter, serta SBC Raspberry Pi 5. Pemisahan tata letak ini krusial untuk mencegah timbulnya gangguan interferensi elektromagnetik (EMI) dari motor ke rangkaian logika mikroprosesor.
+3. Penempatan Sensor Jarak: Modul sensor ultrasonik HC-SR04 diposisikan pada titik sentral bemper depan bagian bawah (ketinggian ~15 cm dari lantai) dengan sudut pancar menghadap lurus ke depan untuk mendeteksi rintangan kaki manusia atau objek penghalang di lantai secara akurat.
+4. Struktur Tiang Penyangga Atas (Torso & Head): Memasang tiang penyangga berbahan aluminium ringan yang kokoh untuk menopang modul kamera USB wide-angle di bagian dada/kepala robot pada ketinggian pandang optimal (~100 cm dari lantai), serta layar monitor LCD untuk menampilkan antarmuka visual wajah robot kepada pengunjung.
+5. Manajemen Pengkabelan (Cable Management): Seluruh jalur kabel daya tinggi dan kabel sinyal logika dikelompokkan menggunakan selongsong pelindung kabel spiral dan soket terminal terkunci guna memastikan keandalan mekanik saat robot bergerak dinamis.
+
+Fase 5 : Pengujian Sistem, Validasi Lapangan, dan Evaluasi Performa
+
+Gambar 4.8. Pengujian Pelacakan Manusia dan Respon Manuver Robot di Koridor DTI UB
+Gambar 4.9. Pengujian Respon Pengereman Darurat Berbasis Sensor Ultrasonik HC-SR04
+
+Fase kelima difokuskan pada pengujian integrasi menyeluruh dan validasi performa operasional robot di lingkungan nyata lantai gedung DTI Universitas Brawijaya. Pengujian dilaksanakan melalui serangkaian pengujian terukur:
+1. Pengujian Visi Komputer dan Kestabilan FPS: Pengujian model deteksi YOLOv8n NCNN menunjukkan akurasi pendeteksian manusia mencapai di atas 92% pada rentang jarak operasional 1 hingga 4 meter dalam berbagai kondisi pencahayaan lobi (pagi, siang, dan sore hari). Melalui penerapan pipa terpisah (Fast Tracker KCF berlatensi 2-4 ms), frame rate visual dapat dipertahankan secara konsisten pada 25–30 FPS tanpa terjadi overheating pada prosesor Raspberry Pi 5.
+2. Pengujian Autentikasi Gestur dan Anti-Hijack: Algoritma MediaPipe Hands berhasil memverifikasi gestur kata sandi "victory sign" dalam rentang waktu < 500 ms saat pengguna berdiri pada jarak interaksi (1,2–2,0 meter). Sistem anti-hijack terbukti andal menolak gestur tangan dari orang lain yang berada di sekitar robot, sehingga hanya orang yang telah terautentikasi dan terkunci yang dapat memandu maupun menonaktifkan pergerakan robot.
+3. Pengujian Kemudi Proporsional dan Kompensasi Deadband: Protokol komunikasi hibrida "[cmd],[dx]
+" pada frekuensi 25 Hz berhasil menghilangkan fenomena pergerakan belok patah-patah (bang-bang control). Respon belok diferensial menjadi proporsional dan halus mengikuti besar deviasi dx target. Penambahan kompensasi deadband (+-35 PWM) terbukti efektif mengatasi hambatan gesek awal gearbox PG36, menghasilkan akselerasi awal yang responsif tanpa jeda waktu.
+4. Pengujian Sistem Keselamatan Pengereman Darurat: Uji coba pengereman mendadak dilakukan dengan menempatkan objek halangan pada jalur lintasan robot. Sensor ultrasonik HC-SR04 berhasil memicu penghentian motor secara instan (hard-stop) saat jarak menyentuh <= 50 cm. Logika histeresis terbukti mengeliminasi osilasi getaran motor (chattering) saat robot berhenti di depan target. Fitur auto-loss timeout 3.0 detik juga berhasil menghentikan robot secara aman ketika target keluar dari jangkauan pandang kamera.
+5. Troubleshooting dan Optimasi Sistem: Selama masa pengujian lapangan, ditemukan kendala software berupa kegagalan pemutaran audio ALSA (error code 524) yang mengakibatkan antarmuka suara macet dan dialog terpotong. Kendala ini berhasil diatasi secara permanen dengan memigrasikan backend audio ke server multimedia PipeWire (pw-play) yang berjalan sebagai daemon latar belakang mandiri.
+
+Hasil evaluasi akhir membuktikan bahwa seluruh sasaran perancangan "NEXUS Person Follower Robot" berhasil direalisasikan secara utuh dan memenuhi kriteria penerimaan fungsional sebagai robot penyambut tamu yang interaktif, cerdas, dan aman di lingkungan Direktorat Teknologi Informasi Universitas Brawijaya.

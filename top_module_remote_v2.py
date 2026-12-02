@@ -216,6 +216,8 @@ class TopModuleRemoteV2:
 
         frame_idx = 0
         fps_buffer: List[float] = []
+        ai_fps_buffer: List[float] = []
+        avg_ai_fps: float = 0.0
         last_gestures: List = []
 
         try:
@@ -359,6 +361,14 @@ class TopModuleRemoteV2:
                     fps_buffer.pop(0)
                 avg_fps = sum(fps_buffer) / len(fps_buffer)
 
+                if self.person_detector.last_rtt_ms > 0:
+                    ai_fps_buffer.append(1000.0 / self.person_detector.last_rtt_ms)
+                    if len(ai_fps_buffer) > 10:
+                        ai_fps_buffer.pop(0)
+                    avg_ai_fps = sum(ai_fps_buffer) / len(ai_fps_buffer)
+
+                dist_cm, dist_zone = self.uart_bridge.read_telemetry()
+
                 annotated_frame = draw_top_module_hud(
                     frame=frame,
                     state=self.state_machine.state,
@@ -371,7 +381,11 @@ class TopModuleRemoteV2:
                     latency_ms=t_latency,
                     fps=avg_fps,
                     is_flipped=self.flip_horizontal,
-                    cooldown_remaining=self.state_machine.cooldown_remaining
+                    cooldown_remaining=self.state_machine.cooldown_remaining,
+                    ai_fps=avg_ai_fps,
+                    distance_cm=dist_cm,
+                    distance_zone=dist_zone,
+                    dx=target_dx if is_active else None
                 )
 
                 state_str = "ON" if self.state_machine.state == NexusState.ON else "OFF"
